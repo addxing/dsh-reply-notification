@@ -97,13 +97,20 @@ test('前台静默，取消后不发送通知', async () => {
   assert.equal(count, 0);
 });
 
-test('原有回复通知只发送正常完成的主会话', () => {
+test('在线主会话正常完成回合时通知', () => {
   const sent = [];
-  const listener = createTurnEndListener({ roots: () => [{ id: session.id }] }, (...args) => sent.push(args), assert.fail);
+  const listener = createTurnEndListener({ list: () => [{ id: session.id }] }, (...args) => sent.push(args), assert.fail);
   const event = { type: 'turn/end', seq: 1, data: { reason: { kind: 'completed' } } };
   listener(session, event);
   listener(session, event);
   listener(session, { ...event, seq: 2, data: { reason: { kind: 'cancelled' } } });
   listener({ ...session, header: { origin: 'subagent' } }, event);
   assert.equal(sent.length, 1);
+});
+
+test('已不在线的会话不发送回复通知', () => {
+  const sent = [];
+  const listener = createTurnEndListener({ list: () => [{ id: 'another-session' }] }, (...args) => sent.push(args), assert.fail);
+  listener(session, { type: 'turn/end', seq: 1, data: { reason: { kind: 'completed' } } });
+  assert.equal(sent.length, 0);
 });

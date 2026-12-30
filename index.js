@@ -2,8 +2,6 @@ import { buildInputNotification, buildNotification, createInputListener, createT
 import { createClickBridge } from './click-bridge.js';
 import { createNavigation } from './navigation.js';
 
-export const inject = ['agents', 'sessionTitle', 'connection'];
-
 export async function apply(ctx) {
   if (process.platform !== 'darwin') {
     throw new Error('回复完成通知目前仅支持 macOS。');
@@ -12,7 +10,8 @@ export async function apply(ctx) {
   const pending = new Set();
   let disposed = false;
   let bridge;
-  const navigation = createNavigation(ctx);
+  // 服务按需读取：DSH 新版本移除或调整某个可选接口时降级停用对应能力，插件继续工作。
+  const navigation = ctx.get('connection') ? createNavigation(ctx) : undefined;
   // 先绑定清理，再启动异步 socket，避免插件卸载时留下后台资源。
   ctx.effect(() => async () => {
     disposed = true;
@@ -20,15 +19,17 @@ export async function apply(ctx) {
     pending.clear();
     await bridge?.dispose();
   });
-  try {
-    bridge = await createClickBridge(sessionId => navigation.open(sessionId));
-    if (disposed) {
-      await bridge.dispose();
-      return;
+  if (navigation) {
+    try {
+      bridge = await createClickBridge(sessionId => navigation.open(sessionId));
+      if (disposed) {
+        await bridge.dispose();
+        return;
+      }
+    } catch (error) {
+      if (disposed) return;
+      console.warn('[回复完成通知] 点击跳转不可用：', error.message ?? error);
     }
-  } catch (error) {
-    if (disposed) return;
-    console.warn('[回复完成通知] 点击跳转不可用：', error.message ?? error);
   }
 
   // 通知正文和点击凭据分开，避免会话 ID 进入 shell 命令。
@@ -47,12 +48,23 @@ export async function apply(ctx) {
     }
   };
 
+  // 标题服务不存在或接口变化时回退到会话 ID，不影响通知发送。
+  const titles = {
+    get(session) {
+      try {
+        return ctx.get('sessionTitle')?.get(session);
+      } catch {
+        return undefined;
+      }
+    },
+  };
+
   const notify = async (session, event) => {
     if (disposed) return;
     const controller = new AbortController();
     pending.add(controller);
     try {
-      await notifyUnlessFocused(buildNotification(session, event, ctx.sessionTitle), { signal: controller.signal, send: sendForSession(session) });
+      await notifyUnlessFocused(buildNotification(session, event, titles), { signal: controller.signal, send: sendForSession(session) });
     } finally {
       pending.delete(controller);
     }
@@ -67,7 +79,7 @@ export async function apply(ctx) {
     const controller = new AbortController();
     pending.add(controller);
     try {
-      await notifyUnlessFocused(buildInputNotification(session, request, kind, ctx.sessionTitle), {
+      await notifyUnlessFocused(buildInputNotification(session, request, kind, titles), {
         signal: AbortSignal.any([signal, controller.signal]),
         send: sendForSession(session),
       });
@@ -77,5 +89,5 @@ export async function apply(ctx) {
   };
   ctx.on('approval/request', createInputListener('approval', notifyInput, onError), { global: true, prepend: true });
   ctx.on('user-questions/request', createInputListener('question', notifyInput, onError), { global: true, prepend: true });
-  ctx.on('session/event', createTurnEndListener(ctx.agents, notify, onError));
+  ctx.on('session/event', createTurnEndListener(() => ctx.get('agents'), notify, onError));
 }

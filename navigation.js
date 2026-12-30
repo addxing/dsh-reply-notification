@@ -2,9 +2,11 @@
 export function createNavigation(ctx) {
   let pending = null;
   let disposed = false;
+  // 通过 get() 读取可选服务，避免未声明 inject 时访问属性报错；测试替身可直接传 connection。
+  const connection = typeof ctx.get === 'function' ? ctx.get('connection') : ctx.connection;
 
   const dispose = ctx.effect(() => {
-    const unregister = ctx.connection.fetch.register({
+    const unregister = connection.fetch.register({
       path: '/api/reply-notification.next',
       methods: ['POST'],
       requestBody: 'buffered',

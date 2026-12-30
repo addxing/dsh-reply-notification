@@ -114,7 +114,10 @@ export function createTurnEndListener(agents, notify, onError) {
     if (event.type !== 'turn/end' || event.data.reason.kind !== 'completed') return;
     if (session.header.origin === 'subagent') return;
     // 当前 AgentRegistry 公开 list()；roots() 自 DSH 0.2.2-rc.2 起已移除。
-    if (!agents.list().some(agent => agent.id === session.id)) return;
+    // agents 服务缺失或不再提供 list() 时跳过在线校验，仍为根会话发通知。
+    const registry = typeof agents === 'function' ? agents() : agents;
+    const live = registry?.list?.();
+    if (Array.isArray(live) && !live.some(agent => agent.id === session.id)) return;
     if ((lastSeq.get(session) ?? -1) >= event.seq) return;
     lastSeq.set(session, event.seq);
     // The post-commit observer never blocks or changes the agent's turn.

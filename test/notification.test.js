@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildInputNotification, createInputListener, createTurnEndListener, notifierArgs, notifyUnlessFocused } from '../notification.js';
+import { buildInputNotification, buildNotification, createInputListener, createTurnEndListener, notifierArgs, notifyUnlessFocused } from '../notification.js';
 
 const session = { id: 'session-123456789', header: { origin: 'user' } };
 const title = { get: () => ({ title: '测试会话' }) };
@@ -113,4 +113,21 @@ test('已不在线的会话不发送回复通知', () => {
   const listener = createTurnEndListener({ list: () => [{ id: 'another-session' }] }, (...args) => sent.push(args), assert.fail);
   listener(session, { type: 'turn/end', seq: 1, data: { reason: { kind: 'completed' } } });
   assert.equal(sent.length, 0);
+});
+
+test('agents 服务缺失或 list 接口变化时仍通知根会话', () => {
+  const sent = [];
+  const event = { type: 'turn/end', seq: 1, data: { reason: { kind: 'completed' } } };
+  const collect = (...args) => sent.push(args);
+  createTurnEndListener(undefined, collect, assert.fail)(session, event);
+  createTurnEndListener(() => undefined, collect, assert.fail)({ ...session, id: 'session-2' }, event);
+  createTurnEndListener({ list: undefined }, collect, assert.fail)({ ...session, id: 'session-3' }, event);
+  assert.equal(sent.length, 3);
+});
+
+test('标题服务缺失时通知标题回退到会话 ID', () => {
+  const orphan = { id: 'session-123456789', eventAt: () => undefined };
+  const notification = buildNotification(orphan, { type: 'turn/end', seq: 1, data: { turn: 1 } }, { get: () => undefined });
+  assert.equal(notification.title, '会话 session-1234');
+  assert.equal(notification.body, '回复已完成，可以回来查看。');
 });
